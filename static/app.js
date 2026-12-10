@@ -30,6 +30,7 @@
   let lastTranslation = "";
   let lastDetectedSource = "en";
   let debounceTimer = null;
+  let activeTranslateController = null;
   let activeAudio = null;
   let activeAudioUrl = null;
   let activeSpeakBtn = null;
@@ -123,11 +124,18 @@
       return;
     }
 
+    if (activeTranslateController) {
+      activeTranslateController.abort();
+    }
+    activeTranslateController = new AbortController();
+    const { signal } = activeTranslateController;
+
     loadingOverlay.hidden = false;
     try {
       const res = await fetch("/api/translate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal,
         body: JSON.stringify({
           text,
           source_lang: sourceLangSelect.value,
@@ -164,9 +172,12 @@
         });
       }
     } catch (err) {
+      if (err.name === "AbortError") return;
       showError(err.message || "Translation failed. Please try again.");
     } finally {
-      loadingOverlay.hidden = true;
+      if (activeTranslateController && activeTranslateController.signal === signal) {
+        loadingOverlay.hidden = true;
+      }
     }
   }
 
@@ -179,7 +190,7 @@
     }
     debounceTimer = setTimeout(() => {
       performTranslation({ saveHistory: false });
-    }, 550);
+    }, 950);
   }
 
   sourceText.addEventListener("input", () => {

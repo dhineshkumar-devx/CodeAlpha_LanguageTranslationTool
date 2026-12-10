@@ -10,7 +10,13 @@ from fastapi import HTTPException
 
 from app import TranslateRequest, api_translate, health_check, list_languages
 from languages import get_language_name, get_tts_voice, is_valid_language, to_microsoft_code
-from translator import TranslationError, parse_google_gtx_response, translate_text
+from translator import (
+    TranslationError,
+    guess_source_language,
+    parse_google_clients5_response,
+    parse_google_gtx_response,
+    translate_text,
+)
 
 
 class TestLanguages(unittest.TestCase):
@@ -45,6 +51,21 @@ class TestGoogleParser(unittest.TestCase):
         with self.assertRaises(TranslationError):
             parse_google_gtx_response({}, "en")
 
+    def test_parse_google_clients5_auto_and_explicit(self) -> None:
+        self.assertEqual(
+            parse_google_clients5_response([["வணக்கம்", "en"]], "auto"),
+            ("வணக்கம்", "en"),
+        )
+        self.assertEqual(
+            parse_google_clients5_response(["வணக்கம்"], "en"),
+            ("வணக்கம்", "en"),
+        )
+
+    def test_guess_source_language_scripts(self) -> None:
+        self.assertEqual(guess_source_language("Good morning!", "ta"), "en")
+        self.assertEqual(guess_source_language("வணக்கம்", "en"), "ta")
+        self.assertEqual(guess_source_language("नमस्ते", "en"), "hi")
+
 
 class TestTranslatorService(unittest.IsolatedAsyncioTestCase):
     async def test_empty_text_raises(self) -> None:
@@ -78,6 +99,25 @@ class TestTranslatorService(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.detected_source_name, "English")
         self.assertEqual(result.target_name, "French")
         self.assertEqual(result.provider_used, "Google Translate")
+
+    async def test_auto_falls_back_when_gtx_rate_limited(self) -> None:
+        with (
+            patch(
+                "translator._translate_google_gtx",
+                new=AsyncMock(side_effect=TranslationError("Google Translate endpoint returned HTTP 429.")),
+            ),
+            patch(
+                "translator._translate_google_clients5",
+                new=AsyncMock(side_effect=TranslationError("Fallback 429")),
+            ),
+            patch(
+                "translator._translate_mymemory",
+                new=AsyncMock(return_value=("காலை வணக்கம்!", "en", "MyMemory Translation API")),
+            ),
+        ):
+            result = await translate_text("Good morning fallback test", "auto", "ta", provider="auto")
+        self.assertEqual(result.translated_text, "காலை வணக்கம்!")
+        self.assertEqual(result.provider_used, "MyMemory Translation API")
 
 
 class TestAppEndpoints(unittest.IsolatedAsyncioTestCase):
